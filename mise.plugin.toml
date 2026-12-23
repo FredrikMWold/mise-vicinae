@@ -1,0 +1,4 @@
+[package-manager]
+requires = ["git", "node", "npm"]
+supports_version_pins = false
+os = ["linux"]
