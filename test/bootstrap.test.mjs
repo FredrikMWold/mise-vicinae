@@ -5,6 +5,38 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+test("store bundles keep native IDs and updates, and invalid downloads never activate", t => {
+    const home = fs.mkdtempSync(join(tmpdir(), "mise-vicinae-store-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const env = { HOME: home, PATH: `${home}:${process.env.PATH}`, XDG_DATA_HOME: join(home, "data") };
+    const run = (cmd, ...args) => execFileSync(cmd, args, { cwd: home, env, stdio: "pipe" });
+    const bootstrap = (action, name) => run("mise", "bootstrap", "packages", action, "-y", `vicinae:store/${name}`);
+    const root = join(home, "data/vicinae/extensions");
+    const target = join(root, "store.vicinae.example");
+    fs.mkdirSync(join(home, "example"));
+    fs.writeFileSync(join(home, "example/package.json"), '{"name":"example","commands":[{"name":"main"}]}');
+    fs.writeFileSync(join(home, "example/main.js"), "original");
+    run("bsdtar", "--format=zip", "-cf", "bundle.zip", "example");
+    const curl = join(home, "curl");
+    fs.writeFileSync(curl, `#!/bin/sh
+while [ "$#" -gt 1 ]; do
+    if [ "$1" = "-o" ]; then cp "$HOME/bundle.zip" "$2"; exit $?; fi
+    shift
+done
+echo '{"pagination":{"hasNext":false},"extensions":[{"name":"example","downloadUrl":"https://api.vicinae.com/v1/store/test/example/download"},{"name":"wrong","downloadUrl":"https://api.vicinae.com/v1/store/test/wrong/download"}]}'
+`, { mode: 0o755 });
+    run("mise", "plugins", "link", "vicinae", join(import.meta.dirname, ".."));
+    assert.throws(() => bootstrap("apply", "wrong"), /Invalid extension bundle/);
+    assert.equal(fs.existsSync(join(root, "store.vicinae.wrong")), false);
+    bootstrap("apply", "example");
+    assert.equal(fs.existsSync(join(target, ".mise-vicinae")), false);
+    fs.writeFileSync(join(target, "main.js"), "updated by Vicinae");
+    fs.writeFileSync(curl, "#!/bin/sh\nexit 1\n");
+    bootstrap("apply", "example");
+    bootstrap("upgrade", "example");
+    assert.equal(fs.readFileSync(join(target, "main.js"), "utf8"), "updated by Vicinae");
+});
+
 test("bootstrap installs once and preserves the working bundle on a bad upgrade", t => {
     const home = fs.mkdtempSync(join(tmpdir(), "mise-vicinae-test-"));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
