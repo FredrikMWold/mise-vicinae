@@ -37,7 +37,7 @@ echo '{"pagination":{"hasNext":false},"extensions":[{"name":"example","downloadU
     assert.equal(fs.readFileSync(join(target, "main.js"), "utf8"), "updated by Vicinae");
 });
 
-test("bootstrap installs once and preserves the working bundle on a bad upgrade", t => {
+test("bootstrap updates only changed GitHub bundles and preserves working builds on failure", t => {
     const home = fs.mkdtempSync(join(tmpdir(), "mise-vicinae-test-"));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = {
@@ -50,6 +50,7 @@ test("bootstrap installs once and preserves the working bundle on a bad upgrade"
     const bundle = join(home, "data/vicinae/extensions/example");
     const pkg = "vicinae:example/extensions/example";
     const bootstrap = action => run("mise", "bootstrap", "packages", action, "-y", pkg);
+    const status = () => run("mise", "bootstrap", "packages", "status", "--json").toString();
     const git = (...args) => run("git", "-C", repo, ...args);
     const commit = content => {
         fs.writeFileSync(join(src, "main.js"), content);
@@ -73,15 +74,33 @@ test("bootstrap installs once and preserves the working bundle on a bad upgrade"
     `);
     commit("first");
     run("mise", "plugins", "link", "vicinae", join(import.meta.dirname, ".."));
+    fs.writeFileSync(join(home, ".mise.toml"), `[bootstrap.packages]\n"${pkg}" = "latest"\n`);
+    run("mise", "trust");
     const read = () => fs.readFileSync(join(bundle, "main.js"), "utf8");
     bootstrap("apply");
     assert.equal(read(), "first");
+    assert.match(status(), /"installed"/);
+    fs.writeFileSync(join(repo, "README.md"), "unrelated");
+    commit("first");
+    assert.match(status(), /"installed"/);
     commit("second");
+    assert.match(status(), /"missing"/);
     bootstrap("apply");
-    assert.equal(read(), "first");
+    assert.equal(read(), "second");
+    assert.match(status(), /"installed"/);
+    fs.unlinkSync(join(bundle, ".mise-vicinae-tree"));
+    fs.unlinkSync(join(bundle, ".mise-vicinae"));
+    assert.match(status(), /"installed"/);
+    fs.writeFileSync(join(bundle, ".mise-vicinae"), "example/extensions/example\n");
+    assert.match(status(), /"missing"/);
+    bootstrap("apply");
+    assert.match(status(), /"installed"/);
+    fs.writeFileSync(join(bundle, "main.js"), "local");
     bootstrap("upgrade");
     assert.equal(read(), "second");
     commit("");
-    assert.throws(() => bootstrap("upgrade"), /Invalid extension bundle/);
+    assert.throws(() => bootstrap("apply"), /Invalid extension bundle/);
     assert.equal(read(), "second");
+    fs.renameSync(repo, join(home, "offline"));
+    assert.match(status(), /"installed"/);
 });
