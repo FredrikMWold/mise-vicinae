@@ -35,9 +35,18 @@ are treated as installed.
 Mise only accepts installed or missing, so outdated and unversioned managed
 bundles report missing. Use `mise bootstrap packages apply` to rebuild them;
 `packages upgrade` skips packages reported missing. Builds must include every
-declared command before replacing the previous bundle. Removing a declaration
-does not delete files. Valid unmanaged bundles are left alone. To opt one in,
+declared command before replacing the previous bundle. Valid unmanaged bundles are left alone. To opt one in,
 put its exact `owner/repository/extension` in `.mise-vicinae` inside the bundle.
 The next apply will replace that directory, including any local edits.
+
+## Removing extensions
+
+After removing a declaration, preview `mise bootstrap packages prune --manager vicinae --dry-run`.
+Remove `--dry-run` to uninstall. A full bootstrap only does this if configured
+with a prune hook. Mise must have an install receipt. The provider also checks
+the manifest and source marker (`.mise-vicinae` for GitHub, `.mise-vicinae-store`
+for new Store installs). An outdated bundle still qualifies. Missing markers,
+including after a native Store replacement, mismatched sources and symlinks
+stop removal. Existing Store installations are not adopted automatically.
 
 Run the offline integration test with `node --test`.

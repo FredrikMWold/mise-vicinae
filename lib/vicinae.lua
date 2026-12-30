@@ -9,9 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
-const { HOME, XDG_DATA_HOME, ACTION, PACKAGES } = process.env;
+const { HOME, XDG_DATA_HOME, ACTION, PACKAGES, RECEIPTS } = process.env;
 const root = join(XDG_DATA_HOME || join(HOME, ".local/share"), "vicinae/extensions");
 const marker = ".mise-vicinae";
+const storeMarker = ".mise-vicinae-store";
+const receipts = new Set(RECEIPTS.split("\n"));
 const revision = ".mise-vicinae-tree";
 const sources = new Map();
 const trees = new Map();
@@ -107,7 +109,7 @@ function upstream(origin, name) {
     return trees.get(origin).get(name);
 }
 
-function install(pkg, work) {
+function processBundle(pkg, work) {
     const parts = pkg.split("/");
     const name = parts.at(-1);
     const fromStore = parts.length === 2;
@@ -117,8 +119,23 @@ function install(pkg, work) {
     names.add(folder);
     const target = join(root, folder);
     const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+    const stamp = join(target, fromStore ? storeMarker : marker);
+    if (ACTION === "uninstall") {
+        if (!existing) return;
+        if (!existing.isDirectory() || !fs.lstatSync(stamp, { throwIfNoEntry: false })?.isFile() ||
+            fs.readFileSync(stamp, "utf8").trimEnd() !== pkg ||
+            !fs.lstatSync(join(target, "package.json"), { throwIfNoEntry: false })?.isFile() ||
+            JSON.parse(fs.readFileSync(join(target, "package.json"), "utf8")).name !== name)
+            throw new Error(`Refusing to remove unverified Vicinae extension: ${target}`);
+        fs.rmSync(target, { recursive: true });
+        return;
+    }
+    // Prune checks the recorded installation, not whether it needs an update.
+    if (ACTION === "status" && receipts.has(pkg)) {
+        if (existing) console.log(pkg);
+        return;
+    }
     if (existing) {
-        const stamp = join(target, marker);
         const managed = !fromStore && existing.isDirectory() && fs.existsSync(stamp);
         if (managed && fs.readFileSync(stamp, "utf8").trimEnd() !== pkg)
             throw new Error(`Different source already owns ${target}`);
@@ -143,6 +160,7 @@ function install(pkg, work) {
     const bundle = join(work, "bundle");
     if (fromStore) {
         installStore(name, work, bundle);
+        fs.writeFileSync(join(bundle, storeMarker), pkg, { flag: "wx" });
     } else {
         if (!sources.has(origin)) {
             const checkout = join(work, `repo-${sources.size}`);
@@ -172,12 +190,12 @@ function install(pkg, work) {
 
 let work;
 try {
-    if (ACTION !== "status") {
+    if (ACTION === "install" || ACTION === "upgrade") {
         fs.mkdirSync(root, { recursive: true });
         work = fs.mkdtempSync(join(root, "..", ".mise-vicinae-"));
     }
     for (const pkg of PACKAGES.split("\n").filter(Boolean)) {
-        install(pkg, work);
+        processBundle(pkg, work);
     }
 } finally {
     if (work && !fs.existsSync(join(work, "previous"))) fs.rmSync(work, { recursive: true });
@@ -187,15 +205,20 @@ NODE
 
 function M.run(action, ctx)
     local packages = {}
+    local receipts = {}
     for _, pkg in ipairs(ctx.packages) do
         if not pkg.name:match("^store/[%w_-][%w_.-]*$") and
             not pkg.name:match("^[%w_-][%w_.-]*/[%w_-][%w_.-]*/[%w_-][%w_.-]*$") then
             error("Expected store/name or owner/repository/extension, got " .. pkg.name)
         end
         table.insert(packages, pkg.name)
+        -- Unversioned installs have an empty version in mise's prune receipt;
+        -- a normal "latest" request has no version.
+        if pkg.version == "" then table.insert(receipts, pkg.name) end
     end
     return cmd.exec(script, { env = {
-        ACTION = action, PACKAGES = table.concat(packages, "\n"), GIT_TERMINAL_PROMPT = "0",
+        ACTION = action, PACKAGES = table.concat(packages, "\n"),
+        RECEIPTS = table.concat(receipts, "\n"), GIT_TERMINAL_PROMPT = "0",
     } })
 end
 

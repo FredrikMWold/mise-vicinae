@@ -35,6 +35,30 @@ echo '{"pagination":{"hasNext":false},"extensions":[{"name":"example","downloadU
     bootstrap("apply", "example");
     bootstrap("upgrade", "example");
     assert.equal(fs.readFileSync(join(target, "main.js"), "utf8"), "updated by Vicinae");
+    const prune = flag => run("mise", "bootstrap", "packages", "prune", "-m", "vicinae", flag);
+    const stamp = join(target, ".mise-vicinae-store");
+    assert.match(prune("--dry-run").toString(), /remove vicinae:store\/example/);
+    fs.unlinkSync(stamp);
+    assert.throws(() => prune("--yes"), /Refusing to remove unverified/);
+    assert.ok(fs.existsSync(target));
+    fs.writeFileSync(stamp, "store/example");
+    fs.renameSync(target, join(home, "backup"));
+    fs.symlinkSync(join(home, "backup"), target);
+    assert.throws(() => prune("--yes"), /Refusing to remove unverified/);
+    fs.unlinkSync(target);
+    fs.renameSync(join(home, "backup"), target);
+    const config = join(home, ".config/mise/config.toml");
+    fs.mkdirSync(join(home, ".config/mise"), { recursive: true });
+    const hook = '[bootstrap.hooks.final]\nrun = ["mise bootstrap packages prune --manager vicinae --yes"]\n';
+    fs.writeFileSync(config, hook + '[bootstrap.packages]\n"vicinae:store/example" = "latest"\n');
+    run("mise", "bootstrap", "--only", "final-hook");
+    assert.ok(fs.existsSync(target));
+    fs.writeFileSync(config, hook);
+    run("mise", "bootstrap", "--only", "final-hook", "--dry-run");
+    assert.ok(fs.existsSync(target));
+    run("mise", "bootstrap", "--only", "final-hook");
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(prune("--dry-run").toString(), "");
 });
 
 test("bootstrap updates only changed GitHub bundles and preserves working builds on failure", t => {
@@ -103,4 +127,16 @@ test("bootstrap updates only changed GitHub bundles and preserves working builds
     assert.equal(read(), "second");
     fs.renameSync(repo, join(home, "offline"));
     assert.match(status(), /"installed"/);
+    const prune = flag => run("mise", "bootstrap", "packages", "prune", "-m", "vicinae", flag);
+    assert.equal(prune("--dry-run").toString(), "");
+    fs.renameSync(join(home, "offline"), repo);
+    fs.writeFileSync(join(home, ".mise.toml"), "[bootstrap.packages]\n");
+    run("mise", "trust");
+    assert.match(prune("--dry-run").toString(), /remove vicinae:example\/extensions\/example/);
+    assert.equal(read(), "second");
+    fs.writeFileSync(join(bundle, ".mise-vicinae"), "other/repo/example");
+    assert.throws(() => prune("--yes"), /Refusing to remove unverified/);
+    fs.writeFileSync(join(bundle, ".mise-vicinae"), "example/extensions/example");
+    prune("--yes");
+    assert.equal(fs.existsSync(bundle), false);
 });
